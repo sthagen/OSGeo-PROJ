@@ -405,6 +405,7 @@ gg
 gie
 gimbal
 Gitter
+globemaking
 gn
 gnom
 gnomonic
@@ -525,6 +526,7 @@ Isostatic
 isw
 iteratively
 ITRF
+ivea
 Jagiellonian
 jakarta
 jitter
@@ -570,6 +572,7 @@ lcc
 lcca
 ld
 leac
+Leeuwen
 len
 Levallois
 levelling
@@ -745,6 +748,7 @@ ossfuzz
 Ostend
 ou
 packageName
+Pallero
 param
 parameterising
 parametres
@@ -909,6 +913,7 @@ stereographic
 Stereographic
 stockholm
 Storebælt
+Strebe
 Strecha
 strided
 struct

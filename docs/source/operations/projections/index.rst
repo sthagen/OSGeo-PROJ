@@ -66,12 +66,15 @@ Projections map the spherical 3D space to a flat 2D space.
    hatano
    healpix
    rhealpix
+   hourglass
    igh
    igh_o
    imoll
    imoll_o
    imw_p
+   interrupted
    isea
+   ivea
    kav5
    kav7
    krovak

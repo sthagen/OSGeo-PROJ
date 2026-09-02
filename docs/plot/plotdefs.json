@@ -617,6 +617,17 @@
         "delta_cut": 1e6
     },
     {
+        "filename": "hourglass.png",
+        "latmax": 90,
+        "latmin": -90,
+        "lonmax": 180,
+        "lonmin": -180,
+        "name": "hourglass",
+        "projstring": "+proj=hourglass",
+        "res": "low",
+        "type": "poly"
+    },
+    {
         "filename": "igh.png",
         "latmax": 90,
         "latmin": -90,
@@ -684,6 +695,18 @@
         "type": "line"
     },
     {
+        "filename": "interrupted.png",
+        "latmax": 90,
+        "latmin": -90,
+        "lonmax": 180,
+        "lonmin": -180,
+        "name": "interrupted",
+        "projstring": "+proj=interrupted +base=sinu",
+        "res": "low",
+        "type": "line",
+        "delta_cut": 1e6
+    },
+    {
         "filename": "isea.png",
         "latmax": 90,
         "latmin": -90,
@@ -703,6 +726,42 @@
         "lonmin": -180,
         "name": "isea_pole",
         "projstring": "+proj=isea +orient=pole",
+        "res": "low",
+        "type": "line",
+        "delta_cut": 1e6
+    },
+    {
+        "filename": "ivea.png",
+        "latmax": 90,
+        "latmin": -90,
+        "lonmax": 180,
+        "lonmin": -180,
+        "name": "ivea",
+        "projstring": "+proj=ivea",
+        "res": "low",
+        "type": "line",
+        "delta_cut": 1e6
+    },
+    {
+        "filename": "ivea_pole.png",
+        "latmax": 90,
+        "latmin": -90,
+        "lonmax": 180,
+        "lonmin": -180,
+        "name": "ivea_pole",
+        "projstring": "+proj=ivea +orient=pole",
+        "res": "low",
+        "type": "line",
+        "delta_cut": 1e6
+    },
+    {
+        "filename": "isea_dual.png",
+        "latmax": 90,
+        "latmin": -90,
+        "lonmax": 180,
+        "lonmin": -180,
+        "name": "isea_dual",
+        "projstring": "+proj=isea +dual",
         "res": "low",
         "type": "line",
         "delta_cut": 1e6
@@ -1596,6 +1655,18 @@
         "lonmin": -180,
         "name": "tsea_triangle",
         "projstring": "+proj=tsea +net=triangle",
+        "res": "low",
+        "type": "line",
+        "delta_cut": 1e6
+    },
+    {
+        "filename": "tsea_dual.png",
+        "latmax": 90,
+        "latmin": -90,
+        "lonmax": 180,
+        "lonmin": -180,
+        "name": "tsea_dual",
+        "projstring": "+proj=tsea +dual",
         "res": "low",
         "type": "line",
         "delta_cut": 1e6

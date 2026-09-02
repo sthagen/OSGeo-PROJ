@@ -6525,8 +6525,6 @@ TEST(
 
 // ---------------------------------------------------------------------------
 
-#if no_longer_work_since_epsg_13_001
-// See https://github.com/OSGeo/PROJ/pull/4803
 TEST(
     operation,
     compoundCRS_to_compoundCRS_concatenated_operation_with_two_vert_transformation_and_different_source_dest_interp) {
@@ -6553,10 +6551,13 @@ TEST(
     auto list = CoordinateOperationFactory::create()->createOperations(
         NN_NO_CHECK(src), NN_NO_CHECK(dst), ctxt);
     ASSERT_GE(list.size(), 1U);
-    EXPECT_EQ(list[0]->nameStr(), "BD72 to ETRS89 (3) + "
-                                  "Inverse of ETRS89 to Ostend height (1) + "
-                                  "ETRS89 to NAP height (2) + "
-                                  "Inverse of Amersfoort to ETRS89 (9)");
+    EXPECT_EQ(list[0]->nameStr(),
+              "BD72 to ETRS89-BEL [BEREF2011] (3) + "
+              "Inverse of ETRS89-BEL [BEREF2011] to Ostend height (1) + "
+              "Inverse of Amersfoort to ETRS89 (9) + "
+              "Amersfoort to ETRS89-NLD [AGRS2010] (9) + "
+              "ETRS89-NLD [AGRS2010] to NAP height (2) + "
+              "Inverse of Amersfoort to ETRS89-NLD [AGRS2010] (9)");
     EXPECT_EQ(list[0]->exportToPROJString(PROJStringFormatter::create().get()),
               "+proj=pipeline "
               "+step +proj=axisswap +order=2,1 "
@@ -6569,7 +6570,6 @@ TEST(
               "+step +proj=unitconvert +xy_in=rad +xy_out=deg "
               "+step +proj=axisswap +order=2,1");
 }
-#endif
 
 // ---------------------------------------------------------------------------
 
@@ -12190,7 +12190,7 @@ TEST(operation, createOperation_ETRS89_XXX_to_ETRS89_YYY_using_ETRF2000) {
     EXPECT_STREQ(list[0]->nameStr().c_str(),
                  "Conversion from ETRS89-PRT [1995] (geog2D) to "
                  "ETRS89-PRT [1995] (geocentric) + "
-                 "ETRS89-PRT [1995] to ETRF2000 (1) + "
+                 "ETRS89-PRT [1995] to ETRF2000 (2) + "
                  "Inverse of ETRS89-ESP [ERGNSS] to ETRF2000 (1) + "
                  "Conversion from ETRS89-ESP [ERGNSS] (geocentric) to "
                  "ETRS89-ESP [ERGNSS] (geog2D)");
@@ -12202,7 +12202,7 @@ TEST(operation, createOperation_ETRS89_XXX_to_ETRS89_YYY_using_ETRF2000) {
               "+step +proj=cart +ellps=GRS80 "
               "+step +proj=helmert +x=0.0063 +y=0.00294 +z=0.01726 "
               "+rx=-0.0007616 +ry=-6.4e-05 +rz=-0.0008768 +s=-0.001534 "
-              "+dx=0 +dy=6e-05 +dz=0.0014 +drx=-0.000119 +dry=-1e-05 "
+              "+dx=0 +dy=0.0006 +dz=0.0014 +drx=-0.000119 +dry=-1e-05 "
               "+drz=-0.000162 +ds=-1e-05 +t_epoch=1995.4 "
               "+convention=position_vector "
               "+step +inv +proj=cart +ellps=GRS80 "
