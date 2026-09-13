@@ -9,7 +9,7 @@
 ################################################################################
 # General settings
 ################################################################################
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.22.1)
 
 project(PROJ
   DESCRIPTION "PROJ coordinate transformation software library"
@@ -25,19 +25,19 @@ include(CheckCXXCompilerFlag)
 # Make CMAKE_CXX_STANDARD available as cache option overridable by user
 set(CMAKE_CXX_STANDARD 17
   CACHE STRING "C++ standard version to use (default is 17)")
-message(STATUS "Requiring C++${CMAKE_CXX_STANDARD}")
+message(CHECK_START "Requiring C++${CMAKE_CXX_STANDARD}")
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-message(STATUS "Requiring C++${CMAKE_CXX_STANDARD} - done")
+message(CHECK_PASS "done")
 
 # Set C99 version
 # Make CMAKE_C_STANDARD available as cache option overridable by user
 set(CMAKE_C_STANDARD 99
   CACHE STRING "C standard version to use (default is 99)")
-message(STATUS "Requiring C${CMAKE_C_STANDARD}")
+message(CHECK_START "Requiring C${CMAKE_C_STANDARD}")
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
-message(STATUS "Requiring C${CMAKE_C_STANDARD} - done")
+message(CHECK_PASS "done")
 
 # Set global -fvisibility=hidden
 set(CMAKE_C_VISIBILITY_PRESET hidden)
@@ -131,7 +131,13 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
   # breaks std::isinf(), std::isnan(), etc.
   string(APPEND CMAKE_C_FLAGS " -fno-fast-math")
   string(APPEND CMAKE_CXX_FLAGS " -fno-fast-math")
-endif ()
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+       CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 13 AND
+       CMAKE_SIZEOF_VOID_P EQUAL 4)
+  # GCC 13 and later changed their C++ excess precision support, which impacts
+  # 32-bit builds. This restores the previous behavior.
+  string(APPEND CMAKE_CXX_FLAGS " -fexcess-precision=fast")
+endif()
 
 # Add other supported compiler flags
 if(("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU") OR ("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang"))
@@ -239,17 +245,7 @@ if(DEFINED SQLITE3_LIBRARY)
 endif()
 
 find_package(SQLite3 3.11 REQUIRED)
-
 if(NOT TARGET SQLite3::SQLite3) # CMake < 4.3
-  # Remove after CMake version bump to 3.18+
-  get_target_property(IS_SQLITE3_IMPORTED SQLite::SQLite3 IMPORTED)
-  if(IS_SQLITE3_IMPORTED AND CMAKE_VERSION VERSION_LESS "3.18")
-    set_target_properties(SQLite::SQLite3 PROPERTIES IMPORTED_GLOBAL TRUE)
-    message(DEPRECATION "If your project consumes PROJ as a subdirectory \
-      and also uses either the SQLite3::SQLite3 or SQLite::SQLite3 target, \
-      make sure you have your own call to find_package.\nThese targets \
-      will no longer be available to the global CMake scope once PROJ bumps to CMake v3.18+.")
-  endif()
   add_library(SQLite3::SQLite3 ALIAS SQLite::SQLite3)
 endif()
 
@@ -308,7 +304,7 @@ endif()
 
 ################################################################################
 
-option(EMBED_PROJ_DATA_PATH "Whether the PROJ_DATA_PATH should be embedded" ON)
+option(EMBED_PROJ_DATA_PATH "Whether the PROJ_DATA path should be embedded" ON)
 
 if(DEFINED PROJ_LIB_ENV_VAR_TRIED_LAST)
   set(PROJ_DATA_ENV_VAR_TRIED_LAST ${PROJ_LIB_ENV_VAR_TRIED_LAST})
@@ -369,8 +365,6 @@ include(GNUInstallDirs)
 
 set(PROJECT_NAME "${PROJECT_NAME_ORIGINAL}")
 
-set(PROJ_DATA_PATH "${CMAKE_INSTALL_FULL_DATADIR}/proj")
-
 ################################################################################
 # Tests
 ################################################################################
@@ -389,10 +383,9 @@ endif()
 
 include(CheckCSourceCompiles)
 function (is_sharp_embed_available res)
-    if (NOT EMSCRIPTEN AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21 AND
+    if (NOT EMSCRIPTEN AND
         ((CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 15.0) OR
          (CMAKE_C_COMPILER_ID STREQUAL "Clang" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 19.0)))
-        # CMAKE_C_STANDARD=23 only supported since CMake 3.21
         set(TEST_SHARP_EMBED
           "static const unsigned char embedded[] = {\n#embed __FILE__\n};\nint main() { (void)embedded; return 0;}"
         )

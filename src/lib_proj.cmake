@@ -310,7 +310,7 @@ source_group("CMake Files" FILES CMakeLists.txt)
 
 # Embed PROJ_DATA data files location
 if(EMBED_PROJ_DATA_PATH)
-  add_definitions(-DPROJ_DATA="${PROJ_DATA_PATH}")
+  add_definitions(-DPROJ_DATA="${CMAKE_INSTALL_FULL_DATADIR}/proj")
 endif()
 
 
@@ -391,6 +391,12 @@ add_library(proj
   ${PROJ_RESOURCES}
 )
 add_library(PROJ::proj ALIAS proj)
+
+target_compile_features(proj
+  PUBLIC
+    c_std_${CMAKE_C_STANDARD}
+    cxx_std_${CMAKE_CXX_STANDARD}
+)
 
 if(MSVC OR MINGW)
     target_compile_definitions(proj PRIVATE -DNOMINMAX)
