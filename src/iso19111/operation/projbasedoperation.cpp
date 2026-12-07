@@ -119,7 +119,8 @@ PROJBasedOperationNNPtr PROJBasedOperation::create(
     const crs::CRSNNPtr &sourceCRS, const crs::CRSNNPtr &targetCRS,
     const crs::CRSPtr &interpolationCRS,
     const std::vector<metadata::PositionalAccuracyNNPtr> &accuracies,
-    bool hasBallparkTransformation) {
+    bool hasBallparkTransformation,
+    const std::vector<CoordinateOperationNNPtr> &constituentOperations) {
 
     auto formatter = io::PROJStringFormatter::create();
     if (inverse) {
@@ -145,6 +146,7 @@ PROJBasedOperationNNPtr PROJBasedOperation::create(
     op->setAccuracies(accuracies);
     op->projStringExportable_ = projExportable.as_nullable();
     op->inverse_ = inverse;
+    op->constituentOperations_ = constituentOperations;
     op->setHasBallparkTransformation(hasBallparkTransformation);
     op->setRequiresPerCoordinateInputTime(
         formatter->requiresPerCoordinateInputTime());
@@ -163,7 +165,7 @@ CoordinateOperationNNPtr PROJBasedOperation::inverse() const {
                 NN_NO_CHECK(projStringExportable_), !inverse_,
                 NN_NO_CHECK(targetCRS()), NN_NO_CHECK(sourceCRS()),
                 interpolationCRS(), coordinateOperationAccuracies(),
-                hasBallparkTransformation()));
+                hasBallparkTransformation(), constituentOperations_));
     }
 
     auto formatter = io::PROJStringFormatter::create();
@@ -187,6 +189,24 @@ CoordinateOperationNNPtr PROJBasedOperation::inverse() const {
     op->setRequiresPerCoordinateInputTime(
         formatter->requiresPerCoordinateInputTime());
     return util::nn_static_pointer_cast<CoordinateOperation>(op);
+}
+
+// ---------------------------------------------------------------------------
+
+/** \brief Return the operations this operation was assembled from, in the
+ * order they are applied, or an empty vector if they are not known.
+ */
+std::vector<CoordinateOperationNNPtr>
+PROJBasedOperation::constituentOperations() const {
+    if (!inverse_) {
+        return constituentOperations_;
+    }
+    std::vector<CoordinateOperationNNPtr> res;
+    for (auto iter = constituentOperations_.rbegin();
+         iter != constituentOperations_.rend(); ++iter) {
+        res.emplace_back((*iter)->inverse());
+    }
+    return res;
 }
 
 // ---------------------------------------------------------------------------
@@ -263,14 +283,46 @@ void PROJBasedOperation::_exportToJSON(
 
 void PROJBasedOperation::_exportToPROJString(
     io::PROJStringFormatter *formatter) const {
+
     if (projStringExportable_) {
+
+        double sourceYear =
+            sourceCoordinateEpoch().has_value()
+                ? getRoundedEpochInDecimalYear(
+                      sourceCoordinateEpoch()->coordinateEpoch().convertToUnit(
+                          common::UnitOfMeasure::YEAR))
+                : 0;
+        double targetYear =
+            targetCoordinateEpoch().has_value()
+                ? getRoundedEpochInDecimalYear(
+                      targetCoordinateEpoch()->coordinateEpoch().convertToUnit(
+                          common::UnitOfMeasure::YEAR))
+                : 0;
+        if (sourceYear > 0 && targetYear == 0)
+            targetYear = sourceYear;
+        else if (targetYear > 0 && sourceYear == 0)
+            sourceYear = targetYear;
+
         if (inverse_) {
             formatter->startInversion();
         }
+
+        if (sourceYear > 0) {
+            formatter->addStep("set");
+            formatter->addParam("v_4", sourceYear);
+        }
+
         projStringExportable_->_exportToPROJString(formatter);
+
+        if (targetYear > 0) {
+            formatter->addStep("set");
+            formatter->addParam("v_4", targetYear);
+        }
+
         if (inverse_) {
             formatter->stopInversion();
         }
+
         return;
     }
 

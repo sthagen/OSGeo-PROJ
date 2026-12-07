@@ -563,6 +563,7 @@ struct CoordinateOperationFactory::Private {
         bool inCreateOperationsGeogToVertWithAlternativeGeog = false;
         bool inCreateOperationsGeogToVertWithIntermediateVert = false;
         bool inCreateOperationsVertToVertWithIntermediateVert = false;
+        bool inCreateOperationsEngineeringWithIntermediate = false;
         bool skipHorizontalTransformation = false;
         int nRecLevelCreateOperations = 0;
         std::map<std::pair<io::AuthorityFactory::ObjectType, std::string>,
@@ -673,6 +674,13 @@ struct CoordinateOperationFactory::Private {
         const util::optional<common::DataEpoch> &targetEpoch,
         const crs::VerticalCRS *vertSrc, const crs::VerticalCRS *vertDst,
         Context &context);
+
+    static std::vector<CoordinateOperationNNPtr>
+    createOperationsEngineeringWithIntermediate(
+        const crs::CRSNNPtr &sourceCRS,
+        const util::optional<common::DataEpoch> &sourceEpoch,
+        const crs::CRSNNPtr &targetCRS,
+        const util::optional<common::DataEpoch> &targetEpoch, Context &context);
 
     static void createOperationsFromDatabaseWithVertCRS(
         const crs::CRSNNPtr &sourceCRS,
@@ -2636,11 +2644,13 @@ static SingleOperationNNPtr createPROJBased(
     const crs::CRSNNPtr &sourceCRS, const crs::CRSNNPtr &targetCRS,
     const crs::CRSPtr &interpolationCRS,
     const std::vector<metadata::PositionalAccuracyNNPtr> &accuracies,
-    bool hasBallparkTransformation) {
+    bool hasBallparkTransformation,
+    const std::vector<CoordinateOperationNNPtr> &constituentOperations) {
     return util::nn_static_pointer_cast<SingleOperation>(
         PROJBasedOperation::create(properties, projExportable, false, sourceCRS,
                                    targetCRS, interpolationCRS, accuracies,
-                                   hasBallparkTransformation));
+                                   hasBallparkTransformation,
+                                   constituentOperations));
 }
 
 // ---------------------------------------------------------------------------
@@ -2660,7 +2670,7 @@ createGeodToGeodPROJBased(const crs::CRSNNPtr &geodSrc,
             .set(common::ObjectUsage::DOMAIN_OF_VALIDITY_KEY,
                  metadata::Extent::WORLD);
     return createPROJBased(properties, exportable, geodSrc, geodDst, nullptr,
-                           {}, false);
+                           {}, false, {});
 }
 
 // ---------------------------------------------------------------------------
@@ -2750,7 +2760,8 @@ static CoordinateOperationNNPtr createHorizVerticalPROJBased(
         }
         return createPROJBased(properties, exportable, sourceCRS, targetCRS,
                                nullptr, accuracies,
-                               verticalTransform->hasBallparkTransformation());
+                               verticalTransform->hasBallparkTransformation(),
+                               {verticalTransform});
     } else {
         bool emptyIntersection = false;
         auto ops = std::vector<CoordinateOperationNNPtr>{horizTransform,
@@ -2786,7 +2797,8 @@ static CoordinateOperationNNPtr createHorizVerticalPROJBased(
         return createPROJBased(
             properties, exportable, sourceCRS, targetCRS, nullptr, accuracies,
             horizTransform->hasBallparkTransformation() ||
-                verticalTransform->hasBallparkTransformation());
+                verticalTransform->hasBallparkTransformation(),
+            ops);
     }
 }
 
@@ -2876,7 +2888,7 @@ static CoordinateOperationNNPtr createHorizVerticalHorizPROJBased(
     }
 
     return createPROJBased(properties, exportable, sourceCRS, targetCRS,
-                           nullptr, accuracies, hasBallparkTransformation);
+                           nullptr, accuracies, hasBallparkTransformation, ops);
 }
 
 // ---------------------------------------------------------------------------
@@ -2910,7 +2922,8 @@ static CoordinateOperationNNPtr createHorizNullVerticalPROJBased(
     }
 
     return createPROJBased(properties, exportable, sourceCRS, targetCRS,
-                           nullptr, {}, /*hasBallparkTransformation=*/true);
+                           nullptr, {}, /*hasBallparkTransformation=*/true,
+                           ops);
 }
 
 //! @endcond
@@ -4417,6 +4430,19 @@ bool CoordinateOperationFactory::Private::createOperationsFromDatabase(
                                            geodDst, context);
             doFilterAndCheckPerfectOp = !res.empty();
         }
+    } else if (res.empty() &&
+               !context.inCreateOperationsEngineeringWithIntermediate &&
+               context.context->getAllowUseIntermediateCRS() !=
+                   CoordinateOperationContext::IntermediateCRSUse::NEVER) {
+        if (dynamic_cast<const crs::EngineeringCRS *>(sourceCRS.get())) {
+            res = createOperationsEngineeringWithIntermediate(
+                sourceCRS, sourceEpoch, targetCRS, targetEpoch, context);
+        }
+        if (res.empty() &&
+            dynamic_cast<const crs::EngineeringCRS *>(targetCRS.get())) {
+            res = applyInverse(createOperationsEngineeringWithIntermediate(
+                targetCRS, targetEpoch, sourceCRS, sourceEpoch, context));
+        }
     }
 
     bool foundInstantiableOp = false;
@@ -5129,6 +5155,65 @@ std::vector<CoordinateOperationNNPtr> CoordinateOperationFactory::Private::
                 res.emplace_back(concat);
             } else {
                 res.emplace_back(op);
+            }
+        }
+    }
+
+    return res;
+}
+
+// ---------------------------------------------------------------------------
+
+// Chain registered operations between an engineering CRS and an intermediate
+// CRS with the operations from that intermediate CRS to the target CRS.
+// e.g. Heathrow Airport Grid (EPSG:11378) to OSGB36 (EPSG:4277):
+//   11378 ->(inverse of EPSG:11388)-> 27700 ->(inverse projection)-> 4277
+std::vector<CoordinateOperationNNPtr> CoordinateOperationFactory::Private::
+    createOperationsEngineeringWithIntermediate(
+        const crs::CRSNNPtr &sourceCRS, // engineering CRS
+        const util::optional<common::DataEpoch> &sourceEpoch,
+        const crs::CRSNNPtr &targetCRS,
+        const util::optional<common::DataEpoch> &targetEpoch,
+        Private::Context &context) {
+
+    ENTER_FUNCTION();
+
+    std::vector<CoordinateOperationNNPtr> res;
+
+    struct AntiRecursionGuard {
+        Context &context;
+
+        explicit AntiRecursionGuard(Context &contextIn) : context(contextIn) {
+            assert(!context.inCreateOperationsEngineeringWithIntermediate);
+            context.inCreateOperationsEngineeringWithIntermediate = true;
+        }
+
+        ~AntiRecursionGuard() {
+            context.inCreateOperationsEngineeringWithIntermediate = false;
+        }
+    };
+    AntiRecursionGuard guard(context);
+
+    // Operations ending at the engineering CRS, inverted to start from it.
+    // Unless the CRS extent use is NONE, they must intersect the target CRS
+    // area of use.
+    const auto opsFirst =
+        applyInverse(findOpsInRegistryDirectTo(sourceCRS, context));
+    for (const auto &opFirst : opsFirst) {
+        const auto intermCRS = opFirst->targetCRS();
+        if (!intermCRS ||
+            intermCRS->_isEquivalentTo(
+                targetCRS.get(), util::IComparable::Criterion::EQUIVALENT)) {
+            continue;
+        }
+        const auto opsSecond =
+            createOperations(NN_NO_CHECK(intermCRS), sourceEpoch, targetCRS,
+                             targetEpoch, context);
+        for (const auto &opSecond : opsSecond) {
+            try {
+                res.emplace_back(ConcatenatedOperation::createComputeMetadata(
+                    {opFirst, opSecond}, context.disallowEmptyIntersection()));
+            } catch (const InvalidOperationEmptyIntersection &) {
             }
         }
     }
@@ -7374,23 +7459,29 @@ void CoordinateOperationFactory::Private::createOperationsCompoundToCompound(
                 verticalTransforms =
                     createOperations(componentsSrc[1], sourceEpoch,
                                      componentsDst[1], targetEpoch, context);
-                // If we didn't find a non-ballpark transformation between
-                // the 2 vertical CRS, then try through intermediate geographic
-                // CRS
-                // Do that although when the geographic CRS of the source and
-                // target CRS are not the same, but only if they have a 3D
-                // known version, and there is a non-ballpark transformation
-                // between them.
-                // This helps for "GDA94 + AHD height" to "GDA2020 + AVWS
-                // height" going through GDA94 3D and GDA2020 3D
-                bTryThroughIntermediateGeogCRS =
-                    (verticalTransforms.size() == 1 &&
-                     verticalTransforms.front()->hasBallparkTransformation()) ||
-                    (!srcGeogIsSameAsDstGeog &&
-                     !intermGeogSrc->identifiers().empty() &&
-                     !intermGeogDst->identifiers().empty() &&
-                     !opsGeogSrcToGeogDst.empty() &&
-                     !opsGeogSrcToGeogDst.front()->hasBallparkTransformation());
+                if (!vertSrc->datumNonNull(dbContext)->_isEquivalentTo(
+                        vertDst->datumNonNull(dbContext).get(),
+                        util::IComparable::Criterion::EQUIVALENT)) {
+                    // If we didn't find a non-ballpark transformation between
+                    // the 2 vertical CRS, then try through intermediate
+                    // geographic CRS
+                    // Do that although when the geographic CRS of the source
+                    // and target CRS are not the same, but only if they have a
+                    // 3D known version, and there is a non-ballpark
+                    // transformation between them.
+                    // This helps for "GDA94 + AHD height" to "GDA2020 + AVWS
+                    // height" going through GDA94 3D and GDA2020 3D
+                    bTryThroughIntermediateGeogCRS =
+                        (verticalTransforms.size() == 1 &&
+                         verticalTransforms.front()
+                             ->hasBallparkTransformation()) ||
+                        (!srcGeogIsSameAsDstGeog &&
+                         !intermGeogSrc->identifiers().empty() &&
+                         !intermGeogDst->identifiers().empty() &&
+                         !opsGeogSrcToGeogDst.empty() &&
+                         !opsGeogSrcToGeogDst.front()
+                              ->hasBallparkTransformation());
+                }
             }
         }
     }

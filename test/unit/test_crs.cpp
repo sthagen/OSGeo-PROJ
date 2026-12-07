@@ -2430,6 +2430,55 @@ TEST(crs, projectedCRS_as_WKT1_ESRI) {
 
 // ---------------------------------------------------------------------------
 
+TEST(crs, projectedCRS_spherical_methods_as_WKT1_ESRI) {
+    auto dbContext = DatabaseContext::create();
+    auto factory = AuthorityFactory::create(dbContext, "EPSG");
+
+    EXPECT_EQ(
+        factory->createProjectedCRS("3410")->exportToWKT(
+            WKTFormatter::create(WKTFormatter::Convention::WKT1_ESRI, dbContext)
+                .get()),
+        "PROJCS[\"NSIDC_EASE_Grid_Global\",GEOGCS[\"NSIDC_Authalic_Sphere\","
+        "DATUM[\"NSIDC_International_1924_Authalic_Sphere\","
+        "SPHEROID[\"Sphere_International_1924_Authalic\",6371228.0,0.0]],"
+        "PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],"
+        "PROJECTION[\"Behrmann\"],PARAMETER[\"False_Easting\",0.0],"
+        "PARAMETER[\"False_Northing\",0.0],"
+        "PARAMETER[\"Central_Meridian\",0.0],"
+        "PARAMETER[\"Standard_Parallel_1\",30.0],UNIT[\"Meter\",1.0]]");
+
+    EXPECT_EQ(
+        factory->createProjectedCRS("3408")->exportToWKT(
+            WKTFormatter::create(WKTFormatter::Convention::WKT1_ESRI, dbContext)
+                .get()),
+        "PROJCS[\"NSIDC_EASE_Grid_North\",GEOGCS[\"NSIDC_Authalic_Sphere\","
+        "DATUM[\"NSIDC_International_1924_Authalic_Sphere\","
+        "SPHEROID[\"Sphere_International_1924_Authalic\",6371228.0,0.0]],"
+        "PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],"
+        "PROJECTION[\"Lambert_Azimuthal_Equal_Area\"],"
+        "PARAMETER[\"False_Easting\",0.0],"
+        "PARAMETER[\"False_Northing\",0.0],"
+        "PARAMETER[\"Central_Meridian\",0.0],"
+        "PARAMETER[\"Latitude_Of_Origin\",90.0],UNIT[\"Meter\",1.0]]");
+
+    for (const int code : {3410, 3408}) {
+        auto wkt = factory->createProjectedCRS(std::to_string(code))
+                       ->exportToWKT(
+                           WKTFormatter::create(
+                               WKTFormatter::Convention::WKT1_ESRI, dbContext)
+                               .get());
+        auto crs = nn_dynamic_pointer_cast<ProjectedCRS>(
+            WKTParser().attachDatabaseContext(dbContext).createFromWKT(wkt));
+        ASSERT_TRUE(crs != nullptr) << wkt;
+        auto res = crs->identify(factory);
+        ASSERT_EQ(res.size(), 1U) << wkt;
+        EXPECT_EQ(res.front().first->getEPSGCode(), code);
+        EXPECT_EQ(res.front().second, 100);
+    }
+}
+
+// ---------------------------------------------------------------------------
+
 TEST(crs,
      projectedCRS_3D_as_WKT1_GDAL_with_ellipsoidal_height_as_vertical_crs) {
     auto dbContext = DatabaseContext::create();
@@ -7000,6 +7049,20 @@ TEST(crs, crs_createBoundCRSToWGS84IfPossible) {
             "+towgs84=-168,-60,320,0,0,0,0 +no_defs +type=crs");
     }
     {
+        // IG05/12 Intermediate CRS: EPSG only defines WGS 84 to IG05/12
+        // Intermediate CRS (EPSG:9189), so +towgs84 must be its inverse
+        auto crs_6990 = factory->createCoordinateReferenceSystem("6990");
+        auto bound = crs_6990->createBoundCRSToWGS84IfPossible(
+            dbContext, CoordinateOperationContext::IntermediateCRSUse::NEVER);
+        auto boundCRS = nn_dynamic_pointer_cast<BoundCRS>(bound);
+        ASSERT_TRUE(boundCRS != nullptr);
+        EXPECT_EQ(
+            boundCRS->exportToPROJString(PROJStringFormatter::create().get()),
+            "+proj=longlat +ellps=GRS80 "
+            "+towgs84=23.772,17.49,17.859,-0.3132,-1.85274,1.67299,-5.4262 "
+            "+no_defs +type=crs");
+    }
+    {
         // WGS 84 + EGM2008 height
         auto obj = createFromUserInput("EPSG:4326+3855", dbContext);
         auto crs = nn_dynamic_pointer_cast<CRS>(obj);
@@ -7673,6 +7736,109 @@ TEST(crs, promoteTo3D_and_demoteTo2D) {
             crs.get(), IComparable::Criterion::EQUIVALENT));
         EXPECT_TRUE(demoted->demoteTo2D(std::string(), nullptr)
                         ->isEquivalentTo(demoted.get()));
+    }
+    {
+        auto wkt = "LOCAL_CS[\"Engineering CRS (ft)\",\n"
+                   "    LOCAL_DATUM[\"Engineering datum\",12345],\n"
+                   "    UNIT[\"foot\",0.3048],\n"
+                   "    AXIS[\"Northing\",NORTH],\n"
+                   "    AXIS[\"Easting\",EAST]]";
+
+        auto obj = WKTParser().createFromWKT(wkt);
+        auto crs = nn_dynamic_pointer_cast<EngineeringCRS>(obj);
+        ASSERT_TRUE(crs != nullptr);
+        auto crs3D = crs->promoteTo3D(std::string(), dbContext);
+        auto crs3DAsEngineering =
+            nn_dynamic_pointer_cast<EngineeringCRS>(crs3D);
+        ASSERT_TRUE(crs3DAsEngineering != nullptr);
+        const auto &axes = crs3DAsEngineering->coordinateSystem()->axisList();
+        ASSERT_EQ(axes.size(), 3U);
+        EXPECT_EQ(axes[2].get()->unit().conversionToSI(), 0.3048);
+        EXPECT_EQ(axes[0].get()->direction(), AxisDirection::NORTH);
+        EXPECT_EQ(axes[1].get()->direction(), AxisDirection::EAST);
+        EXPECT_EQ(axes[2].get()->direction(), AxisDirection::UP);
+        EXPECT_EQ(axes[2].get()->nameStr(), "Up");
+        EXPECT_EQ(axes[2].get()->abbreviation(), "Z");
+
+        auto demoted = crs3DAsEngineering->demoteTo2D(std::string(), dbContext);
+        EXPECT_EQ(demoted->coordinateSystem()->axisList().size(), 2U);
+        EXPECT_TRUE(demoted->isEquivalentTo(
+            crs.get(), IComparable::Criterion::EQUIVALENT));
+        EXPECT_TRUE(demoted->demoteTo2D(std::string(), nullptr)
+                        ->isEquivalentTo(demoted.get()));
+    }
+}
+
+TEST(crs, promoteTo3D_and_demoteTo2D_bound_feetUS) {
+    auto dbContext = DatabaseContext::create();
+
+    // generated with
+    // 'projinfo ESRI:102630 --boundcrs-to-wgs84 -o wkt1_gdal -q --c-ify'
+    auto wkt = "PROJCS[\"NAD_1983_StatePlane_Alabama_West_FIPS_0102_Feet\",\n"
+               "  GEOGCS[\"NAD83\",\n"
+               "    DATUM[\"North_American_Datum_1983\",\n"
+               "      SPHEROID[\"GRS 1980\",6378137,298.257222101,\n"
+               "        AUTHORITY[\"EPSG\",\"7019\"]],\n"
+               "      TOWGS84[0.9956,-1.9013,-0.5215,"
+               "-0.025915,-0.009426,-0.011599,0.00062],\n"
+               "      AUTHORITY[\"EPSG\",\"6269\"]],\n"
+               "    PRIMEM[\"Greenwich\",0,\n"
+               "      AUTHORITY[\"EPSG\",\"8901\"]],\n"
+               "    UNIT[\"degree\",0.0174532925199433,\n"
+               "      AUTHORITY[\"EPSG\",\"9122\"]],\n"
+               "    AUTHORITY[\"EPSG\",\"4269\"]],\n"
+               "  PROJECTION[\"Transverse_Mercator\"],\n"
+               "  PARAMETER[\"latitude_of_origin\",30],\n"
+               "  PARAMETER[\"central_meridian\",-87.5],\n"
+               "  PARAMETER[\"scale_factor\",0.999933333333333],\n"
+               "  PARAMETER[\"false_easting\",1968500],\n"
+               "  PARAMETER[\"false_northing\",0],\n"
+               "  UNIT[\"US survey foot\",0.304800609601219,\n"
+               "    AUTHORITY[\"EPSG\",\"9003\"]],\n"
+               "  AXIS[\"Easting\",EAST],\n"
+               "  AXIS[\"Northing\",NORTH],\n"
+               "  AUTHORITY[\"ESRI\",\"102630\"]]";
+    const auto obj = WKTParser().createFromWKT(wkt);
+    const auto crs = nn_dynamic_pointer_cast<CRS>(obj);
+    ASSERT_TRUE(crs != nullptr);
+
+    // promote to 3D
+    const auto crs3D = crs->promoteTo3D(std::string(), dbContext);
+    {
+        const auto crs3DAsBound = nn_dynamic_pointer_cast<BoundCRS>(crs3D);
+        ASSERT_TRUE(crs3DAsBound != nullptr);
+
+        const auto baseCRS =
+            nn_dynamic_pointer_cast<ProjectedCRS>(crs3DAsBound->baseCRS());
+        ASSERT_TRUE(baseCRS != nullptr);
+        const auto &axes = baseCRS->coordinateSystem()->axisList();
+        ASSERT_EQ(axes.size(), 3U);
+        EXPECT_EQ(axes[2]->direction(), AxisDirection::UP);
+        EXPECT_EQ(axes[2]->unit().name(), axes[0]->unit().name());
+        EXPECT_NEAR(axes[2]->unit().conversionToSI(), 0.304800609601219, 1e-9);
+
+        const auto hubCRS =
+            nn_dynamic_pointer_cast<GeographicCRS>(crs3DAsBound->hubCRS());
+        ASSERT_TRUE(hubCRS != nullptr);
+        EXPECT_EQ(hubCRS->coordinateSystem()->axisList().size(), 3U);
+    }
+
+    // demote to 2D from 3D
+    auto crs2D = crs3D->demoteTo2D(std::string(), dbContext);
+    {
+        const auto crs2DAsBound = nn_dynamic_pointer_cast<BoundCRS>(crs2D);
+        ASSERT_TRUE(crs2DAsBound != nullptr);
+
+        const auto baseCRS =
+            nn_dynamic_pointer_cast<ProjectedCRS>(crs2DAsBound->baseCRS());
+        ASSERT_TRUE(baseCRS != nullptr);
+        const auto &axes = baseCRS->coordinateSystem()->axisList();
+        ASSERT_EQ(axes.size(), 2U);
+
+        const auto hubCRS =
+            nn_dynamic_pointer_cast<GeographicCRS>(crs2DAsBound->hubCRS());
+        ASSERT_TRUE(hubCRS != nullptr);
+        EXPECT_EQ(hubCRS->coordinateSystem()->axisList().size(), 2U);
     }
 }
 
